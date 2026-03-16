@@ -48,6 +48,9 @@ const resumeSchema = new mongoose.Schema(
         gender: {
             type: String,
         },
+        qualification: {
+            type: String,
+        },
         resumeLink: {
             type: String,
             required: true

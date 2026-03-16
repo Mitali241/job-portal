@@ -55,99 +55,146 @@ const parseResumeData = (text, filename = "") => {
         skills: [],
         annualSalary: "Not Specified",
         noticePeriod: "Not Specified",
-        gender: "Not Specified"
+        gender: "Not Specified",
+        qualification: "Not Specified"
     };
 
     const lines = text.split("\n").map(l => l.trim()).filter(l => l.length > 0);
+    const fullText = text.replace(/\n/g, " ");
 
-    // Name (usually first line or near top)
-    if (lines.length > 0) data.name = lines[0];
+    const extractByHeader = (regex, maxLength = 60) => {
+        const match = fullText.match(regex);
+        if (match && match[1]) {
+            let extracted = match[1].trim();
+            extracted = extracted.split(/(?:\bEmail\b|\bPhone\b|\bMobile\b|\bContact\b|\bLocation\b|\bAddress\b|\bExperience\b|\bSkills\b|\bEducation\b)/i)[0].trim();
+            if (extracted.length > 0 && extracted.length < maxLength) return extracted;
+        }
+        return null;
+    };
 
-    // Email
+    // 1. Name
+    let nameFound = false;
+    for (let i = 0; i < Math.min(10, lines.length); i++) {
+        const line = lines[i].replace(/[^a-zA-Z\s.-]/g, "").trim();
+        if (/^(RESUME|CURRICULUM VITAE|CV|BIO[\s-]?DATA|PROFILE|\s*$)/i.test(line)) continue;
+        if (/^[A-Z][a-z]+(?:\s+[A-Z]\.?|\s+[A-Z][a-z]+){1,3}$/.test(line) && line.split(" ").length <= 4) {
+            data.name = line;
+            nameFound = true;
+            break;
+        }
+    }
+    if (!nameFound && lines.length > 0) {
+        const firstLine = lines.find(l => !/^(RESUME|CURRICULUM VITAE|CV|BIO[\s-]?DATA|PROFILE|[\W_]+)$/i.test(l));
+        if (firstLine) data.name = firstLine.substring(0, 50).trim();
+    }
+
+    // 2. Email
     const emailMatch = text.match(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/);
     if (emailMatch) data.email = emailMatch[0];
 
-    // Phone
-    const phoneMatch = text.match(/(\+?\d{1,3}[-.\s]?)?\(?\d{3}\)?[-.\s]?\d{3}[-.\s]?\d{4}/);
-    if (phoneMatch) data.phone = phoneMatch[0];
+    // 3. Phone
+    const phoneMatch = text.match(/(?:(?:\+|0{0,2})91[\s-]?)?\(?\d{3}\)?[\s-]?\d{3}[\s-]?\d{4}|\b\d{10}\b/);
+    if (phoneMatch) data.phone = phoneMatch[0].trim();
 
-    // Experience (Improved pattern for summaries like "Java Backend Developer with 3 years of experience")
-    const expMatch = text.match(/(\d+\+?\s*(?:years?|yrs?)(?:\s+of\s+experience)?)/i);
-    if (expMatch) data.experience = expMatch[1];
-
-    // Current Location (Look for "Location:" or just common cities)
-    const locMatch = text.match(/Location:\s*([^\n,]+)/i);
-    if (locMatch) data.currentLocation = locMatch[1].trim();
-
-    // Designation / Role
-    // 1. Explicit labels with strict word boundaries to avoid false positives like "role-based"
-    const roleMatch = text.match(/(?:^|\n)(?:\bDesignation\b|\bRole\b|\bPosition\b|\bJob Title\b|\bTitle\b|\bCurrent Role\b|\bTarget Role\b)\s*[:\-]\s*([^\n]+)/i);
-    if (roleMatch) {
-        const extractedRole = roleMatch[1].trim();
-        data.role = extractedRole;
-        data.currentCompanyDesignation = extractedRole;
-    }
-
-    // 2. Heuristic: Extract role from Professional Summary (e.g. first line after header)
-    if (data.role === "Not Specified" || !data.role) {
-        const summaryIndex = lines.findIndex(l => /PROFESSIONAL SUMMARY|SUMMARY/i.test(l));
-        if (summaryIndex !== -1 && lines.length > summaryIndex + 1) {
-            const summaryLine = lines[summaryIndex + 1];
-            // Format: "Java Backend Developer with 3 years of experience"
-            const roleInSummary = summaryLine.match(/^([^\n]+?)\s+with\s+\d+\+?\s+years?/i);
-            if (roleInSummary) {
-                data.role = roleInSummary[1].trim();
-                data.currentCompanyDesignation = roleInSummary[1].trim();
-            }
+    // 4. Experience
+    const expHeaded = extractByHeader(/(?:Total\s+)?Experience\s*[:\-]\s*([^\n|]+)/i, 30);
+    if (expHeaded) {
+        data.experience = expHeaded;
+    } else {
+        const expMatch = text.match(/(\d+(?:\.\d+)?)\s*(?:years?|yrs?|\+?\s*years?)(?:\s+of\s+experience)?/i);
+        if (expMatch) {
+            data.experience = expMatch[1] + " Years";
+        } else if (/\b(?:Fresher|Fresh Graduate|Graduating|Entry Level)\b/i.test(text)) {
+            data.experience = "Fresher";
         }
     }
 
-    // 3. Heuristic: Extract role from Professional Experience section
-    if (data.role === "Not Specified" || !data.role) {
-        const expSectionIndex = lines.findIndex(l => /PROFESSIONAL EXPERIENCE|EXPERIENCE/i.test(l));
-        if (expSectionIndex !== -1 && lines.length > expSectionIndex + 1) {
-            const possibleRole = lines[expSectionIndex + 1];
-            // Check if it looks like a job title
-            if (/(?:Engineer|Developer|Manager|Analyst|Lead|Specialist|Associate|Executive|Architect)/i.test(possibleRole)) {
-                data.role = possibleRole.trim();
-                data.currentCompanyDesignation = possibleRole.trim();
-            }
-        }
+    // 5. Location
+    const locHeaded = extractByHeader(/(?:Location|Address|City)\s*[:\-]\s*([^\n|]+)/i, 50);
+    const majorCities = ["Mumbai", "Pune", "Delhi", "Bengaluru", "Bangalore", "Hyderabad", "Chennai", "Kolkata", "Noida", "Gurgaon", "Ahmedabad", "Jaipur", "Lucknow", "Chandigarh"];
+    if (locHeaded) {
+        data.currentLocation = locHeaded;
+    } else {
+        const cityMatch = new RegExp(`\\b(${majorCities.join("|")})\\b`, "i").exec(fullText);
+        if (cityMatch) data.currentLocation = cityMatch[1];
     }
 
-    // 4. Fallback: Role Fallback from Filename
-    if ((data.role === "Not Specified" || !data.role) && filename) {
-        const parts = filename.split(" - ");
-        if (parts.length >= 3) {
-            data.role = parts[2].trim();
-            if (data.currentCompanyDesignation === "Not Specified") {
-                data.currentCompanyDesignation = parts[2].trim();
-            }
-            console.log(`Fallback: Extracted role "${data.role}" from filename "${filename}"`);
-        } else if (parts.length === 2) {
-            const rolePart = parts[1].replace(".pdf", "").trim();
-            data.role = rolePart;
-            if (data.currentCompanyDesignation === "Not Specified") {
-                data.currentCompanyDesignation = rolePart;
-            }
+    // 6. Role / Designation
+    const roleHeaded = extractByHeader(/(?:Designation|Role|Position|Job Title|Title|Current Role|Target Role)\s*[:\-]\s*([^\n|]+)/i, 50);
+    if (roleHeaded) {
+        data.role = roleHeaded;
+        data.currentCompanyDesignation = roleHeaded;
+    } else {
+        const commonTitles = ["Java Developer", "Software Engineer", "Frontend Developer", "Backend Developer", "Full Stack Developer", "Data Scientist", "Manager", "Analyst", "Lead", "Specialist", "Associate", "Executive", "Architect", "Consultant", "Designer", "Administrator"];
+        const titleRegex = new RegExp(`(?:[^\\n]*\\b(?:${commonTitles.join("|")})\\b[^\\n]*)`, "gi");
+        const matches = text.match(titleRegex);
+        if (matches) {
+            const bestMatch = matches.find(m => /(?:Present|Currently|Till Date)/i.test(m)) || matches[0];
+            data.role = bestMatch.split(/[\-\|\,]/)[0].trim().substring(0, 50);
+            data.currentCompanyDesignation = data.role;
         }
     }
 
     // Company
-    const compMatch = text.match(/(Company|Organization):\s*([^\n]+)/i);
-    if (compMatch) data.currentCompanyName = compMatch[2].trim();
+    const compHeaded = extractByHeader(/(?:Current\s+)?(?:Company|Organization|Current Employer|Employer)\s*[:\-]\s*([^\n|]+)/i, 50);
+    if (compHeaded) {
+        data.currentCompanyName = compHeaded;
+    } else {
+        const structuralMatch = text.match(/([^\n]+?)\s*[\-\|]\s*([^\n]+?)\s*[\-\|]\s*(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec)[a-z]*.*\s*to\s*(?:Present|Current|Till Date)/i);
+        if (structuralMatch) {
+            data.currentCompanyName = structuralMatch[2].trim().substring(0, 50);
+        }
+    }
 
-    // Skills
-    const commonSkills = ["React", "JavaScript", "Node", "Python", "Java", "HTML", "CSS", "SQL", "MongoDB", "Express", "AWS", "Docker", "Git", "Excel", "Project Management"];
-    data.skills = commonSkills.filter(skill => new RegExp(`\\b${skill}\\b`, "i").test(text));
+    // 7. Qualification / Education
+    const qualHeaded = extractByHeader(/(?:Qualification|Highest\s+Education|Degree|Academic|Course)\s*[:\-]\s*([^\n|]+)/i, 60);
+    if (qualHeaded) {
+        data.qualification = qualHeaded;
+    } else {
+        const degrees = ["B.Tech", "M.Tech", "MCA", "BCA", "MBA", "B.E", "M.E", "B.Sc", "M.Sc", "Ph.D", "Diploma", "B.Com", "M.Com", "BBA", "B.A", "M.A", "PGDM"];
+        for (const degree of degrees) {
+            if (new RegExp(`\\b${degree.replace(/\\./g, "\\.")}\\b`, "i").test(text)) {
+                data.qualification = degree;
+                break;
+            }
+        }
+    }
 
-    // Salary match
-    const salaryMatch = text.match(/(Salary|CTC|LPA):\s*([^\n]+)/i);
-    if (salaryMatch) data.annualSalary = salaryMatch[2].trim();
+    // 8. Skills
+    const commonSkillsDict = [
+        "React", "JavaScript", "Node.js", "Node", "Python", "Java", "HTML", "CSS", "SQL", "MySQL", "MongoDB", "Express", "AWS", "Docker", "Git", "Excel", "Project Management",
+        "TypeScript", "Angular", "Vue", "Spring Boot", "C\\+\\+", "C#", ".NET", "PHP", "Laravel", "Ruby", "Go", "Kubernetes", "Azure", "GCP", "Linux",
+        "Sales", "Marketing", "SEO", "SEM", "Content Writing", "Design", "Figma", "Photoshop", "Illustrator", "Accounting", "Tally", "HR", "Recruitment",
+        "Communication", "Leadership", "Agile", "Scrum", "Jira", "Jenkins", "CI/CD", "Testing", "Selenium", "Cypress", "Machine Learning", "Data Science",
+        "NLP", "Blockchain", "Cybersecurity", "REST API", "GraphQL", "Redux", "Tailwind CSS", "Bootstrap", "Microservices"
+    ];
+    let dictSkills = commonSkillsDict.filter(skill => new RegExp(`\\b${skill}\\b`, "i").test(text));
 
-    // Notice Period
-    const noticeMatch = text.match(/(Notice Period|Availability):\s*([^\n]+)/i);
-    if (noticeMatch) data.noticePeriod = noticeMatch[2].trim();
+    // Explicit Skills paragraph extraction
+    const skillsBlockMatch = fullText.match(/(?:Technical\s+Skills|Key\s+Skills|Skills(?:\s+Set)?)\s*[:\-]?\s*([^]{20,250}?)(?:\bExperience\b|\bEducation\b|\bWork\s+History\b|\bProjects\b|\bCertifications\b|\bLanguages\b|$)/i);
+    if (skillsBlockMatch && skillsBlockMatch[1]) {
+        const rawSkillsText = skillsBlockMatch[1];
+        // Split by commas, bullets, newlines
+        const rawList = rawSkillsText.split(/[,|•\n:]|and /i).map(s => s.trim().replace(/^[^a-zA-Z0-9.\+#]+|[^a-zA-Z0-9.\+#]+$/g, "")).filter(s => s.length > 1 && s.length < 25);
+        const cleanedSkills = rawList.filter(s => !/^(and|with|in|for|the|of|a|an)$/i.test(s) && s.split(" ").length <= 3);
+        dictSkills = [...new Set([...dictSkills, ...cleanedSkills])];
+    }
+
+    // Fallback cleanup if array is just garbage sentences
+    const cleanDictSkills = dictSkills.filter(s => s.split(" ").length <= 4);
+    data.skills = cleanDictSkills.slice(0, 20); // Limit to top 20 items
+
+    // 9. Salary
+    const salHeaded = extractByHeader(/(?:Salary|CTC|LPA|Annual Salary|Current CTC|Expected CTC)\s*[:\-]\s*([^\n|]+)/i, 30);
+    if (salHeaded) data.annualSalary = salHeaded;
+
+    // 10. Notice Period
+    const npHeaded = extractByHeader(/(?:Notice Period|Availability|Joining|Can join in)\s*[:\-]\s*([^\n|.,]+)/i, 30);
+    if (npHeaded) {
+        data.noticePeriod = npHeaded;
+    } else if (/(?:Immediately Available|Immediate Joiner|Serve Notice Period|Serving Notice Period)/i.test(text)) {
+        data.noticePeriod = /(?:Immediately Available|Immediate Joiner)/i.test(text) ? "Immediate" : "Serving Notice";
+    }
 
     return data;
 };
